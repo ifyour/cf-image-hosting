@@ -79,46 +79,52 @@ function handleCompressFile(file) {
 }
 
 function handleUpload(file) {
+  const ENDPOINTS = [window.TELEGRAPH_HOST || 'https://telegra.ph', 'https://graph.org'];
+
   document.querySelector(".upload-text").textContent = "Uploading...";
   document.querySelector(".spinner-grow").classList.remove("d-none");
-  handleCompressFile(file).then((compressedFile) => {
+
+  handleCompressFile(file).then(async (compressedFile) => {
     const formData = new FormData();
     formData.append("file", compressedFile);
-    fetch("/upload", { method: "POST", body: formData })
-      .then((response) => response.json())
-      .then((data) => {
-        if (data && data.error) {
-          throw new Error(data.error);
-        }
-        const src = window.location.origin + data[0].src;
+
+    let lastErr;
+    for (const host of ENDPOINTS) {
+      try {
+        const res = await fetch(host + "/upload", { method: "POST", body: formData });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();               // 例如 [{ src: "/file/abcd.png" }]
+        const path = data && data[0] && data[0].src;
+        if (!path) throw new Error("no src returned");
+
+        const src = host + path;                     // => https://telegra.ph/file/abcd.png
+
         uploadStatus.innerHTML = `
-        <div class="alert alert-success text-center">Successful 🥳</div>
-        <div class="input-group" style="margin-bottom: 10px">
-          <input type="text" class="form-control" id="imageUrl" value="${src}">
-          <div class="input-group-append">
-            <button class="btn btn-outline-secondary copy-btn" type="button">Copy</button>
+          <div class="alert alert-success text-center">Successful 🥳</div>
+          <div class="input-group" style="margin-bottom: 10px">
+            <input type="text" class="form-control" id="imageUrl" value="${src}">
+            <div class="input-group-append">
+              <button class="btn btn-outline-secondary copy-btn" type="button">Copy</button>
+            </div>
           </div>
-        </div>
-        ${
-          file.type.startsWith("video")
-            ? `<video src="${src}" class="img-fluid mb-3" controls></video>`
-            : `<img src="${src}" class="img-fluid mb-3" alt="Uploaded Image">`
-        }
+          ${
+            file.type.startsWith("video")
+              ? `<video src="${src}" class="img-fluid mb-3" controls></video>`
+              : `<img src="${src}" class="img-fluid mb-3" alt="Uploaded Image">`
+          }
         `;
-        document
-          .querySelector(".copy-btn")
-          .addEventListener("click", onFileUrlCopy);
-      })
-      .catch((error) => {
-        uploadStatus.innerHTML = `
-        <div class="alert alert-danger">${
-          error || "Upload failed. Please try again."
-        }</div>
-        `;
-      })
-      .finally(() => {
-        document.querySelector(".upload-text").textContent = "Upload Again";
-        document.querySelector(".spinner-grow").classList.add("d-none");
-      });
+        document.querySelector(".copy-btn").addEventListener("click", onFileUrlCopy);
+        return; // 成功后就不再重试
+      } catch (e) {
+        lastErr = e; // 换下一个端点继续
+      }
+    }
+
+    uploadStatus.innerHTML = `
+      <div class="alert alert-danger">Upload failed: ${(lastErr && (lastErr.message || lastErr)) || "Please try again."}</div>
+    `;
+  }).finally(() => {
+    document.querySelector(".upload-text").textContent = "Upload Again";
+    document.querySelector(".spinner-grow").classList.add("d-none");
   });
 }
